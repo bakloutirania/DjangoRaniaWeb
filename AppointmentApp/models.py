@@ -1,43 +1,68 @@
-from django.db import models
-from AccountApp.models import Doctor,Patient
-from django.utils import timezone
 from django.core.exceptions import ValidationError
-# Create your models here.
+from django.core.validators import FileExtensionValidator
+from django.db import models
+from django.utils import timezone
+
+
 class Appointment(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "En attente"
+        CONFIRMED = "CONFIRMED", "Confirmé"
+        CANCELLED = "CANCELLED", "Annulé"
+
     reason = models.TextField()
     prescription = models.FileField(
         blank=True,
-        upload_to='prescriptions/',
+        upload_to="prescriptions/",
+        validators=[FileExtensionValidator(allowed_extensions=["pdf"])],
     )
-    class Status(models.TextField):
-        PENDING = "PENDING","En attente"
-        CONFIRMED = "CONFIRMED","Confirmé"
-        CANCELLED = "CANCELLED","Annulé"
-    # status = models.CharField(max_length=10,choices=Status.choices,
-    #                           default=Status.PENDING)
-    status = models.CharField(max_length=10,choices=[("PENDING","En attente"),("CONFIRMED","Confirmé"),("CANCELLED","Annulé")],default="PENDING")
+    status = models.CharField(
+        max_length=10,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
     duration_minutes = models.PositiveIntegerField(default=30)
+    appointment_date = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-    appointment_date = models.DateTimeField()
-    doctor = models.ForeignKey(Doctor,on_delete=models.CASCADE,related_name="appointments")
-    #Patient = models.ForeignKey("AccountApp.Patient",on_delete=models.CASCADE,related_name="appointments")
-    patient = models.ForeignKey(Patient,on_delete=models.CASCADE,related_name="appointments")
-   
+    doctor = models.ForeignKey(
+        "AccountApp.Doctor",
+        on_delete=models.CASCADE,
+        related_name="appointments",
+    )
+    patient = models.ForeignKey(
+        "AccountApp.Patient",
+        on_delete=models.CASCADE,
+        related_name="appointments",
+    )
+
     def clean(self):
-        modified_date=self._state.adding or(
-            Appointment.objects.filter(
-                pk=self.pk, appointment_date=self.appointment_date
-            ).exists()
+        super().clean()
+        if self.appointment_date is None:
+            return
+        date_changed = self._state.adding or not Appointment.objects.filter(
+            pk=self.pk,
+            appointment_date=self.appointment_date,
+        ).exists()
+        if date_changed and self.appointment_date <= timezone.now():
+            raise ValidationError({
+                "appointment_date": "La date du rendez-vous doit être postérieure à maintenant."
+            })
+
+    def __str__(self):
+        date_str = (
+            timezone.localtime(self.appointment_date).strftime("%d/%m/%Y %H:%M")
+            if self.appointment_date
+            else "-"
         )
-        if modified_date and self.appointment_date < timezone.now():
-            raise ValidationError("La date du rendez-vous doit être dans le futur.")
+        return f"{self.patient} - {self.doctor} ({date_str})"
+
     class Meta:
-        ordering=["-appointment_date"]
-        constraints=[
+        ordering = ["appointment_date"]
+        constraints = [
             models.UniqueConstraint(
-                fields=["doctor","appointment_date"],
-                name="unicite_patient-doctor-date",
-                violation_error_message="ce docteur possède un rdv avec cette date"      
+                fields=["doctor", "appointment_date"],
+                name="unique_doctor_appointment_date",
+                violation_error_message="Ce médecin possède déjà un rendez-vous à cette date et heure.",
             )
         ]
